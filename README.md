@@ -2,7 +2,7 @@
 
 Compact bar widget and interactive process-monitor popup for the Omarchy shell. Displays **RAM**, **CPU**, **GPU**, and **Swap** usage as circular progress rings in the bar, with a themed tabbed process breakdown on click.
 
-![Bar Widget Preview](assets/preview.png)
+![Bar Widget Preview](preview.png)
 
 ## Features
 
