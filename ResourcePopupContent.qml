@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
+import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -14,12 +15,67 @@ Column {
 
   // Matches bar order: 0: RAM, 1: CPU, 2: GPU, 3: Swap, 4: Disk
   property int activeTab: 0
+  property var themePalette: ({})
+
+  FileView {
+    id: themeColorsFile
+    path: Commons.Color.currentThemePath + "/colors.toml"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.parseThemeColors(text())
+    onLoadFailed: root.themePalette = ({})
+    onFileChanged: reload()
+  }
+
+  Connections {
+    target: Commons.Color
+    function onAccentChanged() { themeColorsFile.reload() }
+    function onShellValuesChanged() { themeColorsFile.reload() }
+  }
+
+  function parseThemeColors(raw) {
+    var lines = String(raw || "").split("\n")
+    var pal = {}
+    for (var i = 0; i < lines.length; i++) {
+      var m = lines[i].match(/^\s*([A-Za-z0-9_-]+)\s*=\s*["']?(#[0-9A-Fa-f]{6})/)
+      if (m) pal[m[1]] = m[2]
+    }
+    root.themePalette = pal
+  }
+
+  function pickThemeColor(candidates, fallback) {
+    var p = root.themePalette || ({})
+    var fgHex = String(root.textColor).toLowerCase()
+    for (var i = 0; i < candidates.length; i++) {
+      var hex = p[candidates[i]]
+      if (hex && String(hex).toLowerCase() !== fgHex) return Qt.color(hex)
+    }
+    return fallback
+  }
+
   readonly property string fontFamily: Style.font.family
   readonly property color textColor: Commons.Color.popups.text
   readonly property color dimColor: Util.alpha(textColor, 0.60)
   readonly property color cardBg: Util.alpha(textColor, 0.035)
   readonly property color cardBorder: Util.alpha(Commons.Color.popups.border || Commons.Color.accent, 0.16)
   readonly property color accentColor: Commons.Color.accent
+
+  readonly property color ramColor: pickThemeColor(["cyan", "bright_cyan", "blue"], accentColor)
+  readonly property color cpuColor: pickThemeColor(["blue", "bright_blue", "accent"], accentColor)
+  readonly property color gpuColor: pickThemeColor(["green", "bright_green", "cyan"], accentColor)
+  readonly property color swapColor: pickThemeColor(["orange", "yellow", "bright_yellow"], Commons.Color.warning || accentColor)
+  readonly property color diskColor: pickThemeColor(["magenta", "bright_magenta", "purple"], accentColor)
+  readonly property color hotColor: pickThemeColor(["red", "bright_red"], Commons.Color.urgent || accentColor)
+
+  function tabColor(idx) {
+    if (idx === 0) return ramColor
+    if (idx === 1) return cpuColor
+    if (idx === 2) return gpuColor
+    if (idx === 3) return swapColor
+    return diskColor
+  }
+
+  readonly property color activeTabColor: tabColor(activeTab)
 
   readonly property real pidWidth: Style.space(52)
   readonly property real valWidth: Style.space(62)
@@ -154,7 +210,10 @@ Column {
 
   onActiveRowsChanged: syncRowsModel(false)
   onActiveTabChanged: syncRowsModel(true)
-  Component.onCompleted: syncRowsModel(true)
+  Component.onCompleted: {
+    if (themeColorsFile.text()) root.parseThemeColors(themeColorsFile.text())
+    syncRowsModel(true)
+  }
 
   function formatRowPrimary(d) {
     if (!d) return "—"
@@ -256,8 +315,8 @@ Column {
       width: Style.space(36)
       height: Style.space(36)
       radius: height / 2
-      color: Util.alpha(root.accentColor, 0.16)
-      borderSpec: Border.flat(Util.alpha(root.accentColor, 0.35), Math.max(1, Style.space(1)))
+      color: Util.alpha(root.activeTabColor, 0.16)
+      borderSpec: Border.flat(Util.alpha(root.activeTabColor, 0.38), Math.max(1, Style.space(1)))
 
       Shape {
         width: 24
@@ -273,7 +332,7 @@ Column {
 
         ShapePath {
           fillColor: "transparent"
-          strokeColor: root.accentColor
+          strokeColor: root.activeTabColor
           strokeWidth: 2.2
           capStyle: ShapePath.RoundCap
           joinStyle: ShapePath.RoundJoin
@@ -360,16 +419,17 @@ Column {
           id: tabDelegate
           required property int index
           readonly property bool isActive: root.activeTab === index
+          readonly property color itemAccent: root.tabColor(index)
 
           Layout.fillWidth: true
           Layout.fillHeight: true
           radius: Math.max(0, Style.cornerRadius - Style.space(2))
           clip: true
           color: isActive
-            ? Util.alpha(root.accentColor, 0.22)
-            : (tabMouse.containsMouse ? Util.alpha(root.textColor, 0.05) : "transparent")
+            ? Util.alpha(itemAccent, 0.20)
+            : (tabMouse.containsMouse ? Util.alpha(itemAccent, 0.08) : "transparent")
           borderSpec: isActive
-            ? Border.flat(Util.alpha(root.accentColor, 0.58), Math.max(1, Style.space(1)))
+            ? Border.flat(Util.alpha(itemAccent, 0.56), Math.max(1, Style.space(1)))
             : Border.none()
 
           Behavior on color {
@@ -385,7 +445,7 @@ Column {
             gradient: Gradient {
               orientation: Gradient.Horizontal
               GradientStop { position: 0.0; color: "transparent" }
-              GradientStop { position: 0.5; color: root.accentColor }
+              GradientStop { position: 0.5; color: tabDelegate.itemAccent }
               GradientStop { position: 1.0; color: "transparent" }
             }
           }
@@ -410,7 +470,7 @@ Column {
 
                 ShapePath {
                   fillColor: "transparent"
-                  strokeColor: tabDelegate.isActive ? root.textColor : (tabMouse.containsMouse ? root.textColor : root.dimColor)
+                  strokeColor: tabDelegate.isActive ? tabDelegate.itemAccent : (tabMouse.containsMouse ? tabDelegate.itemAccent : root.dimColor)
                   strokeWidth: 2.0
                   capStyle: ShapePath.RoundCap
                   joinStyle: ShapePath.RoundJoin
@@ -489,9 +549,10 @@ Column {
           horizontalAlignment: Text.AlignRight
           textFormat: Text.PlainText
           text: root.summaryText
-          color: root.dimColor
+          color: root.activeTabColor
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
+          font.weight: Font.Medium
           font.features: ({ "tnum": 1 })
           elide: Text.ElideRight
         }
@@ -533,7 +594,7 @@ Column {
             : (root.activeTab === 1 ? strings.t("col.cpu")
             : (root.activeTab === 2 ? strings.t("col.gpu")
             : (root.activeTab === 3 ? strings.t("col.swap") : strings.t("col.read"))))) + " ▼"
-          color: root.accentColor
+          color: root.activeTabColor
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           font.bold: true
@@ -548,7 +609,7 @@ Column {
             : (root.activeTab === 2 ? strings.t("col.vram")
             : (root.activeTab === 3 ? strings.t("col.size")
             : (root.activeTab === 4 ? strings.t("col.write") : strings.t("col.threads"))))
-          color: root.dimColor
+          color: root.activeTab === 4 ? root.swapColor : root.dimColor
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           font.bold: true
@@ -611,14 +672,14 @@ Column {
                   Layout.preferredWidth: Style.space(22)
                   Layout.preferredHeight: Style.space(22)
                   radius: Math.min(Style.cornerRadius, Style.space(5))
-                  color: Util.alpha(root.textColor, 0.06)
-                  borderSpec: Border.flat(Util.alpha(root.textColor, 0.09), Math.max(1, Style.space(1)))
+                  color: Util.alpha(root.activeTabColor, 0.10)
+                  borderSpec: Border.flat(Util.alpha(root.activeTabColor, 0.22), Math.max(1, Style.space(1)))
 
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: root.processGlyph(rowItem.name)
-                    color: root.textColor
+                    color: root.activeTabColor
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                   }
@@ -676,7 +737,7 @@ Column {
                     width: Math.max(height, parent.width * rowItem.ratio)
                     height: parent.height
                     radius: height / 2
-                    color: root.accentColor
+                    color: root.activeTabColor
 
                     Behavior on width {
                       NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
@@ -691,7 +752,7 @@ Column {
                 horizontalAlignment: Text.AlignRight
                 textFormat: Text.PlainText
                 text: rowItem.secondaryText
-                color: root.dimColor
+                color: root.activeTab === 4 ? root.swapColor : root.dimColor
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
                 font.features: ({ "tnum": 1 })

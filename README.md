@@ -46,6 +46,15 @@ omarchy plugin enable theju-bot.sysmon left
 omarchy-shell shell toggle theju-bot.sysmon
 ```
 
+## Removal
+
+Disable and remove the plugin using the Omarchy plugin CLI:
+
+```bash
+omarchy plugin disable theju-bot.sysmon
+omarchy plugin remove theju-bot.sysmon
+```
+
 ## Development & Validation
 
 ```bash
