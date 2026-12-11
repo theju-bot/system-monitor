@@ -5,7 +5,22 @@
   "version": "1.0.0",
   "author": "Thesigan Yogarasa",
   "license": "MIT",
-  "description": "Compact bar widget displaying RAM, CPU, GPU, and Swap circular progress rings with a tabbed process monitor popup.",
+  "description": "Compact bar widget displaying RAM, CPU, GPU, and Swap circular progress rings with a tabbed process monitor for memory, CPU, GPU, swap, and disk usage.",
+  "keywords": [
+    "omarchy",
+    "omarchy-plugin",
+    "system-monitor",
+    "sysmon",
+    "ram",
+    "memory",
+    "cpu",
+    "gpu",
+    "swap",
+    "disk",
+    "process-monitor",
+    "resources",
+    "hardware"
+  ],
   "kinds": [
     "bar-widget"
   ],
@@ -14,18 +29,31 @@
   },
   "barWidget": {
     "displayName": "System Monitor",
-    "description": "Circular progress ring gauges for RAM, CPU, GPU, and Swap usage with a tabbed process monitor.",
+    "description": "Circular progress ring gauges for RAM, CPU, GPU, and Swap usage with a tabbed process monitor for memory, CPU, GPU, swap, and disk.",
     "category": "Hardware",
     "aliases": [
       "sysmon",
+      "system",
+      "monitor",
       "ram",
       "memory",
       "cpu",
+      "processor",
       "gpu",
+      "vram",
+      "graphics",
       "swap",
       "disk",
-      "system",
-      "monitor"
+      "io",
+      "process",
+      "processes",
+      "resources",
+      "resource",
+      "stats",
+      "usage",
+      "hardware",
+      "performance",
+      "btop"
     ],
     "allowMultiple": false,
     "defaultSection": "left"
