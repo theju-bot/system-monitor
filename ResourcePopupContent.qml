@@ -182,9 +182,16 @@ Column {
     return root.formatRate(d.writeBps)
   }
 
+  property real preservedContentY: 0
+  property bool syncingModel: false
+  property int scrollSyncGen: 0
+
   function syncRowsModel(resetScroll) {
     var rows = activeRows || []
-    var savedY = resetScroll ? 0 : procList.contentY
+    if (resetScroll) root.preservedContentY = 0
+    root.syncingModel = true
+    var gen = ++root.scrollSyncGen
+
     if (resetScroll) rowsModel.clear()
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i] || ({})
@@ -201,8 +208,20 @@ Column {
     if (rowsModel.count > rows.length) {
       rowsModel.remove(rows.length, rowsModel.count - rows.length)
     }
-    var maxY = Math.max(0, procList.contentHeight - procList.height)
-    procList.contentY = resetScroll ? 0 : Math.max(0, Math.min(savedY, maxY))
+
+    var rowH = Style.space(34)
+    var gap = procList.spacing
+    var count = rowsModel.count
+    var expectedHeight = count > 0 ? count * rowH + (count - 1) * gap : 0
+    var maxY = Math.max(0, expectedHeight - procList.height)
+    var targetY = resetScroll ? 0 : Math.max(0, Math.min(root.preservedContentY, maxY))
+    procList.contentY = targetY
+
+    Qt.callLater(function() {
+      if (root.scrollSyncGen !== gen) return
+      procList.contentY = targetY
+      root.syncingModel = false
+    })
   }
 
   ListModel {
@@ -554,6 +573,10 @@ Column {
           spacing: Style.space(5)
           boundsBehavior: Flickable.StopAtBounds
           model: rowsModel
+
+          onContentYChanged: {
+            if (!root.syncingModel) root.preservedContentY = contentY
+          }
 
           ScrollBar.vertical: ScrollBar {
             policy: procList.contentHeight > procList.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
