@@ -152,6 +152,63 @@ Column {
     return Math.max(0.04, Math.min(1, Math.max(Number(row.readBps) || 0, Number(row.writeBps) || 0) / topMagnitude))
   }
 
+  onActiveRowsChanged: syncRowsModel(false)
+  onActiveTabChanged: syncRowsModel(true)
+  Component.onCompleted: syncRowsModel(true)
+
+  function formatRowPrimary(d) {
+    if (!d) return "—"
+    if (activeTab === 0) return Commons.I18n.formatNumber(Number(d.memPct) || 0, 1) + "%"
+    if (activeTab === 1) return Commons.I18n.formatNumber(Number(d.cpuPct) || 0, 1) + "%"
+    if (activeTab === 2) {
+      return (d.gpuPct !== null && d.gpuPct !== undefined) ? (Math.round(Number(d.gpuPct)) + "%") : "—"
+    }
+    if (activeTab === 3) {
+      return root.host && root.host.swapTotalBytes > 0
+        ? Commons.I18n.formatNumber(Number(d.swapPct) || 0, 1) + "%"
+        : "—"
+    }
+    return root.formatRate(d.readBps)
+  }
+
+  function formatRowSecondary(d) {
+    if (!d) return "—"
+    if (activeTab === 0) return root.formatBytes(d.memBytes)
+    if (activeTab === 1) return String(d.threads || 1)
+    if (activeTab === 2) {
+      return (d.gpuMemMiB !== null && d.gpuMemMiB !== undefined) ? (Math.round(Number(d.gpuMemMiB)) + " MiB") : "—"
+    }
+    if (activeTab === 3) return root.formatBytes(d.swapBytes)
+    return root.formatRate(d.writeBps)
+  }
+
+  function syncRowsModel(resetScroll) {
+    var rows = activeRows || []
+    var savedY = resetScroll ? 0 : procList.contentY
+    if (resetScroll) rowsModel.clear()
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i] || ({})
+      var item = {
+        pid: Number(r.pid) || 0,
+        name: String(r.name || ""),
+        primaryText: formatRowPrimary(r),
+        secondaryText: formatRowSecondary(r),
+        ratio: rowRatio(r)
+      }
+      if (i < rowsModel.count) rowsModel.set(i, item)
+      else rowsModel.append(item)
+    }
+    if (rowsModel.count > rows.length) {
+      rowsModel.remove(rows.length, rowsModel.count - rows.length)
+    }
+    var maxY = Math.max(0, procList.contentHeight - procList.height)
+    procList.contentY = resetScroll ? 0 : Math.max(0, Math.min(savedY, maxY))
+  }
+
+  ListModel {
+    id: rowsModel
+  }
+
   readonly property string emptyMessage: {
     if (!host) return ""
     if (!host.hasProcData) return strings.t("empty.collecting")
@@ -496,7 +553,7 @@ Column {
           clip: true
           spacing: Style.space(5)
           boundsBehavior: Flickable.StopAtBounds
-          model: root.activeRows
+          model: rowsModel
 
           ScrollBar.vertical: ScrollBar {
             policy: procList.contentHeight > procList.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
@@ -504,9 +561,11 @@ Column {
 
           delegate: BorderSurface {
             id: rowItem
-            required property var modelData
-
-            readonly property real ratio: root.rowRatio(modelData)
+            required property int pid
+            required property string name
+            required property string primaryText
+            required property string secondaryText
+            required property real ratio
 
             width: procList.width
             height: Style.space(34)
@@ -535,7 +594,7 @@ Column {
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: root.processGlyph(rowItem.modelData && rowItem.modelData.name)
+                    text: root.processGlyph(rowItem.name)
                     color: root.textColor
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
@@ -545,7 +604,7 @@ Column {
                 Text {
                   Layout.fillWidth: true
                   textFormat: Text.PlainText
-                  text: String((rowItem.modelData && rowItem.modelData.name) || "")
+                  text: rowItem.name
                   color: root.textColor
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.body
@@ -560,7 +619,7 @@ Column {
                 Layout.rightMargin: Style.space(6)
                 horizontalAlignment: Text.AlignRight
                 textFormat: Text.PlainText
-                text: rowItem.modelData && Number(rowItem.modelData.pid) > 0 ? String(rowItem.modelData.pid) : "—"
+                text: rowItem.pid > 0 ? String(rowItem.pid) : "—"
                 color: root.dimColor
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -576,21 +635,7 @@ Column {
                   Layout.preferredWidth: root.valWidth
                   horizontalAlignment: Text.AlignLeft
                   textFormat: Text.PlainText
-                  text: {
-                    var d = rowItem.modelData
-                    if (!d) return "—"
-                    if (root.activeTab === 0) return Commons.I18n.formatNumber(Number(d.memPct) || 0, 1) + "%"
-                    if (root.activeTab === 1) return Commons.I18n.formatNumber(Number(d.cpuPct) || 0, 1) + "%"
-                    if (root.activeTab === 2) {
-                      return (d.gpuPct !== null && d.gpuPct !== undefined) ? (Math.round(Number(d.gpuPct)) + "%") : "—"
-                    }
-                    if (root.activeTab === 3) {
-                      return root.host && root.host.swapTotalBytes > 0
-                        ? Commons.I18n.formatNumber(Number(d.swapPct) || 0, 1) + "%"
-                        : "—"
-                    }
-                    return root.formatRate(d.readBps)
-                  }
+                  text: rowItem.primaryText
                   color: root.textColor
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
@@ -622,17 +667,7 @@ Column {
                 Layout.preferredWidth: root.rightColWidth
                 horizontalAlignment: Text.AlignRight
                 textFormat: Text.PlainText
-                text: {
-                  var d = rowItem.modelData
-                  if (!d) return "—"
-                  if (root.activeTab === 0) return root.formatBytes(d.memBytes)
-                  if (root.activeTab === 1) return String(d.threads || 1)
-                  if (root.activeTab === 2) {
-                    return (d.gpuMemMiB !== null && d.gpuMemMiB !== undefined) ? (Math.round(Number(d.gpuMemMiB)) + " MiB") : "—"
-                  }
-                  if (root.activeTab === 3) return root.formatBytes(d.swapBytes)
-                  return root.formatRate(d.writeBps)
-                }
+                text: rowItem.secondaryText
                 color: root.dimColor
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
