@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "theju-bot.sysmon",
+  "name": "System Monitor",
+  "version": "1.0.0",
+  "author": "Thesigan Yogarasa",
+  "license": "MIT",
+  "description": "Compact bar widget displaying RAM, CPU, GPU, and Swap circular progress rings with a tabbed process monitor popup.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "System Monitor",
+    "description": "Circular progress ring gauges for RAM, CPU, GPU, and Swap usage with a tabbed process monitor.",
+    "category": "Hardware",
+    "aliases": [
+      "sysmon",
+      "ram",
+      "memory",
+      "cpu",
+      "gpu",
+      "swap",
+      "disk",
+      "system",
+      "monitor"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "left"
+  }
+}
