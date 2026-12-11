@@ -222,9 +222,9 @@ BarWidget {
 
   IpcHandler {
     target: "theju-bot.sysmon"
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function toggle(): void { root.togglePanel() }
+    function open() { root.open() }
+    function close() { root.close() }
+    function toggle() { root.togglePanel() }
   }
 
   function metricKind(index) {

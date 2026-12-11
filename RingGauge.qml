@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Shapes
 import qs.Commons
+import qs.Commons as Commons
 
 Item {
   id: root
@@ -8,7 +9,7 @@ Item {
   property real pct: 0
   property string iconKind: "cpu"
   property string fontFamily: Style.font.family
-  property color activeColor: Color.foreground
+  property color activeColor: Commons.Color.foreground
   property color trackColor: Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.22)
   property color textColor: activeColor
   property real ringSize: Style.bar.iconCanvas
