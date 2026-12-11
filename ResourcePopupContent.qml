@@ -60,22 +60,41 @@ Column {
   readonly property color cardBorder: Util.alpha(Commons.Color.popups.border || Commons.Color.accent, 0.16)
   readonly property color accentColor: Commons.Color.accent
 
-  readonly property color ramColor: pickThemeColor(["cyan", "bright_cyan", "blue"], accentColor)
-  readonly property color cpuColor: pickThemeColor(["blue", "bright_blue", "accent"], accentColor)
-  readonly property color gpuColor: pickThemeColor(["green", "bright_green", "cyan"], accentColor)
-  readonly property color swapColor: pickThemeColor(["orange", "yellow", "bright_yellow"], Commons.Color.warning || accentColor)
-  readonly property color diskColor: pickThemeColor(["magenta", "bright_magenta", "purple"], accentColor)
+  readonly property color cyanColor: pickThemeColor(["cyan", "bright_cyan", "blue"], accentColor)
+  readonly property color blueColor: pickThemeColor(["blue", "bright_blue", "accent"], accentColor)
+  readonly property color greenColor: pickThemeColor(["green", "bright_green", "cyan"], accentColor)
+  readonly property color orangeColor: pickThemeColor(["orange", "yellow", "bright_yellow"], Commons.Color.warning || accentColor)
+  readonly property color yellowColor: pickThemeColor(["yellow", "bright_yellow", "orange"], Commons.Color.warning || accentColor)
+  readonly property color magentaColor: pickThemeColor(["magenta", "bright_magenta", "purple"], accentColor)
   readonly property color hotColor: pickThemeColor(["red", "bright_red"], Commons.Color.urgent || accentColor)
 
-  function tabColor(idx) {
-    if (idx === 0) return ramColor
-    if (idx === 1) return cpuColor
-    if (idx === 2) return gpuColor
-    if (idx === 3) return swapColor
-    return diskColor
+  readonly property color primaryColColor: {
+    if (activeTab === 0) return cyanColor
+    if (activeTab === 1) return blueColor
+    if (activeTab === 2) return greenColor
+    if (activeTab === 3) return orangeColor
+    return cyanColor
   }
 
-  readonly property color activeTabColor: tabColor(activeTab)
+  readonly property color secondaryColColor: {
+    if (activeTab === 0) return greenColor
+    if (activeTab === 1) return magentaColor
+    if (activeTab === 2) return orangeColor
+    if (activeTab === 3) return yellowColor
+    return orangeColor
+  }
+
+  function processColor(name) {
+    var s = String(name || "").toLowerCase()
+    if (!s) return accentColor
+    if (s.indexOf("quickshell") !== -1 || s.indexOf("zsh") !== -1 || s.indexOf("bash") !== -1 || s.indexOf("fish") !== -1 || s.indexOf("kitty") !== -1 || s.indexOf("alacritty") !== -1 || s.indexOf("ghostty") !== -1) return greenColor
+    if (s.indexOf("antigravity") !== -1 || s.indexOf("code") !== -1 || s.indexOf("nvim") !== -1 || s.indexOf("vim") !== -1) return magentaColor
+    if (s.indexOf("hypr") !== -1 || s.indexOf("xwayland") !== -1 || s.indexOf("waybar") !== -1) return blueColor
+    if (s.indexOf("zen") !== -1 || s.indexOf("firefox") !== -1 || s.indexOf("chrom") !== -1 || s.indexOf("web") !== -1) return cyanColor
+    if (s.indexOf("python") !== -1 || s === "uv" || s.indexOf("node") !== -1 || s.indexOf("electron") !== -1 || s.indexOf("bun") !== -1) return yellowColor
+    if (s.indexOf("mpv") !== -1 || s.indexOf("vlc") !== -1 || s.indexOf("spotify") !== -1) return orangeColor
+    return accentColor
+  }
 
   readonly property real pidWidth: Style.space(52)
   readonly property real valWidth: Style.space(62)
@@ -177,20 +196,32 @@ Column {
     return host.diskProcs || []
   }
 
+  readonly property bool gpuUsesUtilScale: {
+    if (activeTab !== 2) return false
+    var rows = activeRows || []
+    for (var i = 0; i < rows.length; i++) {
+      var gp = rows[i] ? rows[i].gpuPct : null
+      if (gp !== null && gp !== undefined && isFinite(Number(gp)) && Number(gp) > 0) return true
+    }
+    return false
+  }
+
   readonly property real topMagnitude: {
     var rows = activeRows
     if (!rows || rows.length === 0) return 0
-    var r = rows[0]
-    if (!r) return 0
-    if (activeTab === 0) return Math.max(1, Number(r.memBytes) || 0)
-    if (activeTab === 1) return Math.max(1, Number(r.cpuPct) || 0)
-    if (activeTab === 2) {
-      var g = Number(r.gpuPct)
-      if (isFinite(g) && g > 0) return Math.max(1, g)
-      return Math.max(1, Number(r.gpuMemMiB) || 0)
+    var maxVal = 0
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i]
+      if (!r) continue
+      var v = 0
+      if (activeTab === 0) v = Number(r.memBytes) || 0
+      else if (activeTab === 1) v = Number(r.cpuPct) || 0
+      else if (activeTab === 2) v = gpuUsesUtilScale ? (Number(r.gpuPct) || 0) : (Number(r.gpuMemMiB) || 0)
+      else if (activeTab === 3) v = Number(r.swapBytes) || 0
+      else v = (Number(r.readBps) || 0) + (Number(r.writeBps) || 0)
+      if (v > maxVal) maxVal = v
     }
-    if (activeTab === 3) return Math.max(1, Number(r.swapBytes) || 0)
-    return Math.max(1, Number(r.readBps) || 0, Number(r.writeBps) || 0)
+    return Math.max(1, maxVal)
   }
 
   function rowRatio(row) {
@@ -198,14 +229,20 @@ Column {
     if (activeTab === 0) return Math.max(0.04, Math.min(1, (Number(row.memBytes) || 0) / topMagnitude))
     if (activeTab === 1) return Math.max(0.04, Math.min(1, (Number(row.cpuPct) || 0) / topMagnitude))
     if (activeTab === 2) {
-      var gp = row.gpuPct
-      if (gp !== null && gp !== undefined && isFinite(Number(gp))) {
-        return Math.max(0.04, Math.min(1, Number(gp) / topMagnitude))
-      }
-      return Math.max(0.04, Math.min(1, (Number(row.gpuMemMiB) || 0) / topMagnitude))
+      var v = gpuUsesUtilScale ? (Number(row.gpuPct) || 0) : (Number(row.gpuMemMiB) || 0)
+      return Math.max(0.04, Math.min(1, v / topMagnitude))
     }
     if (activeTab === 3) return Math.max(0.04, Math.min(1, (Number(row.swapBytes) || 0) / topMagnitude))
-    return Math.max(0.04, Math.min(1, Math.max(Number(row.readBps) || 0, Number(row.writeBps) || 0) / topMagnitude))
+    return Math.max(0.04, Math.min(1, ((Number(row.readBps) || 0) + (Number(row.writeBps) || 0)) / topMagnitude))
+  }
+
+  function rowAbsPct(row) {
+    if (!row) return 0
+    if (activeTab === 0) return Number(row.memPct) || 0
+    if (activeTab === 1) return Number(row.cpuPct) || 0
+    if (activeTab === 2) return Number(row.gpuPct) || 0
+    if (activeTab === 3) return Number(row.swapPct) || 0
+    return 0
   }
 
   onActiveRowsChanged: syncRowsModel(false)
@@ -259,7 +296,8 @@ Column {
         name: String(r.name || ""),
         primaryText: formatRowPrimary(r),
         secondaryText: formatRowSecondary(r),
-        ratio: rowRatio(r)
+        ratio: rowRatio(r),
+        absPct: rowAbsPct(r)
       }
       if (i < rowsModel.count) rowsModel.set(i, item)
       else rowsModel.append(item)
@@ -315,8 +353,8 @@ Column {
       width: Style.space(36)
       height: Style.space(36)
       radius: height / 2
-      color: Util.alpha(root.activeTabColor, 0.16)
-      borderSpec: Border.flat(Util.alpha(root.activeTabColor, 0.38), Math.max(1, Style.space(1)))
+      color: Util.alpha(root.accentColor, 0.16)
+      borderSpec: Border.flat(Util.alpha(root.accentColor, 0.35), Math.max(1, Style.space(1)))
 
       Shape {
         width: 24
@@ -332,7 +370,7 @@ Column {
 
         ShapePath {
           fillColor: "transparent"
-          strokeColor: root.activeTabColor
+          strokeColor: root.accentColor
           strokeWidth: 2.2
           capStyle: ShapePath.RoundCap
           joinStyle: ShapePath.RoundJoin
@@ -419,17 +457,16 @@ Column {
           id: tabDelegate
           required property int index
           readonly property bool isActive: root.activeTab === index
-          readonly property color itemAccent: root.tabColor(index)
 
           Layout.fillWidth: true
           Layout.fillHeight: true
           radius: Math.max(0, Style.cornerRadius - Style.space(2))
           clip: true
           color: isActive
-            ? Util.alpha(itemAccent, 0.20)
-            : (tabMouse.containsMouse ? Util.alpha(itemAccent, 0.08) : "transparent")
+            ? Util.alpha(root.accentColor, 0.22)
+            : (tabMouse.containsMouse ? Util.alpha(root.textColor, 0.05) : "transparent")
           borderSpec: isActive
-            ? Border.flat(Util.alpha(itemAccent, 0.56), Math.max(1, Style.space(1)))
+            ? Border.flat(Util.alpha(root.accentColor, 0.58), Math.max(1, Style.space(1)))
             : Border.none()
 
           Behavior on color {
@@ -445,7 +482,7 @@ Column {
             gradient: Gradient {
               orientation: Gradient.Horizontal
               GradientStop { position: 0.0; color: "transparent" }
-              GradientStop { position: 0.5; color: tabDelegate.itemAccent }
+              GradientStop { position: 0.5; color: root.accentColor }
               GradientStop { position: 1.0; color: "transparent" }
             }
           }
@@ -470,7 +507,7 @@ Column {
 
                 ShapePath {
                   fillColor: "transparent"
-                  strokeColor: tabDelegate.isActive ? tabDelegate.itemAccent : (tabMouse.containsMouse ? tabDelegate.itemAccent : root.dimColor)
+                  strokeColor: tabDelegate.isActive ? root.textColor : (tabMouse.containsMouse ? root.textColor : root.dimColor)
                   strokeWidth: 2.0
                   capStyle: ShapePath.RoundCap
                   joinStyle: ShapePath.RoundJoin
@@ -549,7 +586,7 @@ Column {
           horizontalAlignment: Text.AlignRight
           textFormat: Text.PlainText
           text: root.summaryText
-          color: root.activeTabColor
+          color: root.primaryColColor
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
           font.weight: Font.Medium
@@ -594,7 +631,7 @@ Column {
             : (root.activeTab === 1 ? strings.t("col.cpu")
             : (root.activeTab === 2 ? strings.t("col.gpu")
             : (root.activeTab === 3 ? strings.t("col.swap") : strings.t("col.read"))))) + " ▼"
-          color: root.activeTabColor
+          color: root.primaryColColor
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           font.bold: true
@@ -609,7 +646,7 @@ Column {
             : (root.activeTab === 2 ? strings.t("col.vram")
             : (root.activeTab === 3 ? strings.t("col.size")
             : (root.activeTab === 4 ? strings.t("col.write") : strings.t("col.threads"))))
-          color: root.activeTab === 4 ? root.swapColor : root.dimColor
+          color: root.secondaryColColor
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           font.bold: true
@@ -650,6 +687,10 @@ Column {
             required property string primaryText
             required property string secondaryText
             required property real ratio
+            required property real absPct
+
+            readonly property color badgeColor: root.processColor(name)
+            readonly property color metricColor: absPct >= 80 ? root.hotColor : (absPct >= 50 ? root.orangeColor : root.primaryColColor)
 
             width: procList.width
             height: Style.space(34)
@@ -672,14 +713,14 @@ Column {
                   Layout.preferredWidth: Style.space(22)
                   Layout.preferredHeight: Style.space(22)
                   radius: Math.min(Style.cornerRadius, Style.space(5))
-                  color: Util.alpha(root.activeTabColor, 0.10)
-                  borderSpec: Border.flat(Util.alpha(root.activeTabColor, 0.22), Math.max(1, Style.space(1)))
+                  color: Util.alpha(rowItem.badgeColor, 0.12)
+                  borderSpec: Border.flat(Util.alpha(rowItem.badgeColor, 0.28), Math.max(1, Style.space(1)))
 
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: root.processGlyph(rowItem.name)
-                    color: root.activeTabColor
+                    color: rowItem.badgeColor
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                   }
@@ -720,7 +761,7 @@ Column {
                   horizontalAlignment: Text.AlignLeft
                   textFormat: Text.PlainText
                   text: rowItem.primaryText
-                  color: root.textColor
+                  color: rowItem.metricColor
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
                   font.bold: true
@@ -737,7 +778,7 @@ Column {
                     width: Math.max(height, parent.width * rowItem.ratio)
                     height: parent.height
                     radius: height / 2
-                    color: root.activeTabColor
+                    color: rowItem.metricColor
 
                     Behavior on width {
                       NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
@@ -752,7 +793,7 @@ Column {
                 horizontalAlignment: Text.AlignRight
                 textFormat: Text.PlainText
                 text: rowItem.secondaryText
-                color: root.activeTab === 4 ? root.swapColor : root.dimColor
+                color: root.secondaryColColor
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
                 font.features: ({ "tnum": 1 })

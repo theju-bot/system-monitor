@@ -63,6 +63,7 @@ BarWidget {
 
   function open() { popupOpen = true }
   function close() { popupOpen = false }
+  function closeForPopoutSwitch() { popupOpen = false }
   function togglePanel() { popupOpen = !popupOpen }
 
   function launchBtop() {
