@@ -85,6 +85,134 @@ class SysmonTests(unittest.TestCase):
         self.assertGreater(len(p_payload["memory"]), 0)
         self.assertIn("threads", p_payload["memory"][0])
 
+    def test_amd_and_intel_sysfs_classification_and_reads(self):
+        import tempfile
+        hw = sysmon.hw_monitors
+        with tempfile.TemporaryDirectory() as tmp:
+            # Mock AMD iGPU (apu == 1)
+            amd_igpu_dev = os.path.join(tmp, "card2", "device")
+            os.makedirs(os.path.join(amd_igpu_dev, "hwmon", "hwmon1"), exist_ok=True)
+            for fname, val in [
+                ("vendor", "0x1002\n"),
+                ("apu", "1\n"),
+                ("gpu_busy_percent", "42\n"),
+                ("mem_info_vram_used", str(256 * 1024 * 1024)),
+                ("mem_info_vram_total", str(512 * 1024 * 1024)),
+            ]:
+                with open(os.path.join(amd_igpu_dev, fname), "w") as f:
+                    f.write(val)
+            with open(os.path.join(amd_igpu_dev, "hwmon", "hwmon1", "temp1_input"), "w") as f:
+                f.write("61500\n")
+
+            igpu_card = hw.classify_drm_card(os.path.join(tmp, "card2"), amd_igpu_dev)
+            self.assertEqual(igpu_card["kind"], "amd_igpu")
+            igpu_res = hw.read_amd_card(igpu_card)
+            self.assertEqual(igpu_res["gpuPct"], 42)
+            self.assertEqual(igpu_res["gpuVramUsedMiB"], 256)
+            self.assertEqual(igpu_res["gpuVramTotalMiB"], 512)
+            self.assertEqual(igpu_res["gpuTempC"], 62)
+
+            # Mock AMD dGPU (no apu file)
+            amd_dgpu_dev = os.path.join(tmp, "card3", "device")
+            os.makedirs(amd_dgpu_dev, exist_ok=True)
+            for fname, val in [("vendor", "0x1002\n"), ("gpu_busy_percent", "75\n")]:
+                with open(os.path.join(amd_dgpu_dev, fname), "w") as f:
+                    f.write(val)
+            dgpu_card = hw.classify_drm_card(os.path.join(tmp, "card3"), amd_dgpu_dev)
+            self.assertEqual(dgpu_card["kind"], "amd_dgpu")
+            dgpu_res = hw.read_amd_card(dgpu_card)
+            self.assertEqual(dgpu_res["gpuPct"], 75)
+
+            # Mock Intel GPU (i915 freq sysfs)
+            intel_dev = os.path.join(tmp, "card4", "device")
+            intel_card_dir = os.path.join(tmp, "card4")
+            os.makedirs(intel_dev, exist_ok=True)
+            with open(os.path.join(intel_dev, "vendor"), "w") as f:
+                f.write("0x8086\n")
+            with open(os.path.join(intel_card_dir, "gt_cur_freq_mhz"), "w") as f:
+                f.write("750\n")
+            with open(os.path.join(intel_card_dir, "gt_max_freq_mhz"), "w") as f:
+                f.write("1500\n")
+            intel_card = hw.classify_drm_card(intel_card_dir, intel_dev)
+            self.assertEqual(intel_card["kind"], "intel_igpu")
+            intel_res = hw.read_intel_card(intel_card)
+            self.assertEqual(intel_res["gpuPct"], 50)
+
+            # Auto preference falls back to AMD dGPU when NVIDIA is suspended
+            cards = [
+                {"card": "card1", "dev": "/none", "vendor": "0x10de", "runtime_status": "suspended", "kind": "nvidia"},
+                dgpu_card,
+                igpu_card,
+                intel_card,
+            ]
+            self.assertEqual(hw.read_gpu(cards, "/bin/true", preferred="auto")["gpuBackendUsed"], "amd_dgpu")
+            self.assertEqual(hw.read_gpu(cards, "/bin/true", preferred="amd_igpu")["gpuBackendUsed"], "amd_igpu")
+            self.assertEqual(hw.read_gpu(cards, "/bin/true", preferred="intel")["gpuBackendUsed"], "intel")
+            self.assertEqual(hw.read_gpu(cards, "/bin/true", preferred="nvidia")["gpuState"], "suspended")
+
+    def test_monitor_diagnostics_and_extra_readers(self):
+        hw = sysmon.hw_monitors
+        nv_cards = [{"card": "card1", "dev": "/none", "vendor": "0x10de", "runtime_status": "active", "kind": "nvidia"}]
+        missing_nv = hw.test_monitor("nvidia", cards=nv_cards, nvidia_smi_path="")
+        self.assertFalse(missing_nv["ok"])
+        self.assertEqual(missing_nv["status"], "missing_dep")
+        self.assertIn("nvidia-smi", missing_nv["message"])
+
+        no_amd = hw.test_monitor("amd_dgpu", cards=[], nvidia_smi_path="")
+        self.assertFalse(no_amd["ok"])
+        self.assertEqual(no_amd["status"], "unsupported")
+
+        disk = hw.read_disk_usage("/")
+        self.assertTrue(disk["diskPresent"])
+        self.assertGreater(disk["diskTotalBytes"], 0)
+
+        snap, _ = sysmon.sample(None, [], None, extras={"disk", "battery", "temp", "fan"})
+        for key in ("diskPresent", "batteryPresent", "tempPresent", "fanPresent"):
+            self.assertIn(key, snap)
+
+    def test_simultaneous_multi_gpu_and_fdinfo_rates(self):
+        import tempfile
+        hw = sysmon.hw_monitors
+        with tempfile.TemporaryDirectory() as tmp:
+            igpu_dev = os.path.join(tmp, "card2", "device")
+            os.makedirs(igpu_dev, exist_ok=True)
+            with open(os.path.join(igpu_dev, "vendor"), "w") as f:
+                f.write("0x1002\n")
+            with open(os.path.join(igpu_dev, "apu"), "w") as f:
+                f.write("1\n")
+            with open(os.path.join(igpu_dev, "gpu_busy_percent"), "w") as f:
+                f.write("0\n")
+
+            igpu_card = hw.classify_drm_card(os.path.join(tmp, "card2"), igpu_dev)
+            nv_card = {"card": "card1", "dev": "/none", "pdev": "0000:01:00.0", "vendor": "0x10de", "runtime_status": "suspended", "kind": "nvidia"}
+
+            prev_rec = [{"pid": 1, "driver": "amdgpu", "pdev": igpu_card["pdev"], "client_id": "10", "engine_ns": 1_000_000_000, "vram_bytes": 100}]
+            curr_rec = [{"pid": 1, "driver": "amdgpu", "pdev": igpu_card["pdev"], "client_id": "10", "engine_ns": 1_250_000_000, "vram_bytes": 100}]
+            rates = hw.compute_drm_engine_rates(
+                hw.aggregate_drm_engine_ns(prev_rec),
+                hw.aggregate_drm_engine_ns(curr_rec),
+                1.0,
+            )
+            self.assertEqual(rates[igpu_card["pdev"]], 25)
+
+            primary, gpus_map = hw.read_gpu_backends(
+                [nv_card, igpu_card],
+                "/bin/true",
+                requested=["gpu", "gpu_nvidia", "gpu_amd_igpu"],
+                fdinfo_rates=rates,
+            )
+            self.assertEqual(primary["gpuPct"], 25)
+            self.assertEqual(gpus_map["gpu_nvidia"]["gpuState"], "suspended")
+            self.assertEqual(gpus_map["gpu_amd_igpu"]["gpuPct"], 25)
+
+            snap_none, _ = sysmon.sample(None, [nv_card, igpu_card], "/bin/true", gpu_backend="none")
+            self.assertEqual(snap_none["gpus"], {})
+            self.assertEqual(snap_none["gpuState"], "unavailable")
+
+            alias_res = hw.test_monitor("gpu_nvidia", cards=[nv_card], nvidia_smi_path="")
+            self.assertEqual(alias_res["id"], "gpu_nvidia")
+            self.assertEqual(alias_res["status"], "missing_dep")
+
 
 if __name__ == "__main__":
     unittest.main()

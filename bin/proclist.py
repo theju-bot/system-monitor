@@ -208,89 +208,143 @@ def parse_nvidia_compute_apps(raw, rows, comm_lookup=None):
     return rows
 
 
-def _read_amd_fdinfo_procs():
-    """Scan /proc/<pid>/fdinfo for DRM VRAM usage on AMD GPUs."""
-    rows = {}
-    try:
-        entries = os.listdir("/proc")
-    except OSError:
-        return []
-    for entry in entries:
-        if not entry.isdigit():
+def _drm_procs_for_pdevs(drm_records, prev_drm_map, dt, target_pdevs=None, pid_names=None):
+    """Aggregate DRM VRAM and GPU engine utilization per PID using shared fdinfo records."""
+    seen = set()
+    by_pid = {}
+    curr_drm_map = {}
+    denom = max(0.05, dt) * 1_000_000_000.0
+    pdevs = set(target_pdevs) if target_pdevs else None
+
+    for r in drm_records:
+        pdev = r["pdev"]
+        if pdevs is not None and pdev and pdev not in pdevs:
             continue
-        fd_dir = f"/proc/{entry}/fdinfo"
-        try:
-            fds = os.listdir(fd_dir)
-        except OSError:
+        key = (r["pid"], pdev, r["client_id"])
+        if key in seen:
             continue
-        seen_clients = set()
-        vram_bytes = 0
-        for fd in fds[:64]:
-            txt = sysmon.read_text(f"{fd_dir}/{fd}")
-            if not txt or "drm-memory-vram:" not in txt:
-                continue
-            cid = None
-            mem_val = 0
-            for line in txt.splitlines():
-                if line.startswith("drm-client-id:"):
-                    cid = line.split(":", 1)[1].strip()
-                elif line.startswith("drm-memory-vram:"):
-                    parts = line.split(":", 1)[1].strip().split()
-                    if parts:
-                        num = _safe_int(parts[0]) or 0
-                        unit = parts[1].lower() if len(parts) > 1 else "b"
-                        if unit.startswith("k"):
-                            mem_val = num * 1024
-                        elif unit.startswith("m"):
-                            mem_val = num * 1024 * 1024
-                        else:
-                            mem_val = num
-            if cid and cid in seen_clients:
-                continue
-            if cid:
-                seen_clients.add(cid)
-            vram_bytes += mem_val
-        if vram_bytes > 0:
-            pid = int(entry)
-            rows[pid] = {
+        seen.add(key)
+        curr_drm_map[key] = r["engine_ns"]
+
+        pid = r["pid"]
+        cur = by_pid.get(pid)
+        if cur is None:
+            name = (pid_names.get(pid) if pid_names else None) or _proc_comm(pid) or str(pid)
+            cur = {"pid": pid, "name": name, "vram_bytes": 0, "delta_ns": 0, "has_rate": False}
+            by_pid[pid] = cur
+        cur["vram_bytes"] += r["vram_bytes"]
+        if prev_drm_map and key in prev_drm_map and r["engine_ns"] >= prev_drm_map[key]:
+            cur["delta_ns"] += (r["engine_ns"] - prev_drm_map[key])
+            cur["has_rate"] = True
+
+    out = []
+    for pid, info in by_pid.items():
+        vram_mib = round(info["vram_bytes"] / (1024 * 1024)) if info["vram_bytes"] > 0 else 0
+        gpu_pct = None
+        if info["has_rate"]:
+            gpu_pct = min(100.0, round((info["delta_ns"] / denom) * 100.0, 1))
+        if vram_mib > 0 or (gpu_pct is not None and gpu_pct > 0):
+            out.append({
                 "pid": pid,
-                "name": _proc_comm(pid) or entry,
-                "gpuPct": None,
-                "gpuMemMiB": round(vram_bytes / (1024 * 1024)),
-            }
-    return sorted(rows.values(), key=lambda r: -(r["gpuMemMiB"] or 0))[:TOP_LIMIT]
+                "name": info["name"],
+                "gpuPct": gpu_pct,
+                "gpuMemMiB": vram_mib,
+            })
+    out.sort(key=lambda r: (-(r["gpuPct"] or 0.0), -(r["gpuMemMiB"] or 0), r["pid"]))
+    return out[:TOP_LIMIT], curr_drm_map
 
 
-def _read_gpu_procs(cards, nvidia_smi_path):
-    has_active_nv = any(c["vendor"] == "0x10de" and c["runtime_status"] != "suspended" for c in cards)
-    has_suspended_nv = any(c["vendor"] == "0x10de" and c["runtime_status"] == "suspended" for c in cards)
+def _read_gpu_procs(cards, nvidia_smi_path, requested=None, drm_records=None, prev_drm_map=None, dt=1.5, pid_names=None):
+    hw = sysmon.hw_monitors
+    nv_cards = [c for c in cards if c.get("vendor") == "0x10de" or c.get("kind") == "nvidia"]
+    amd_dgpus = [c for c in cards if c.get("kind") == "amd_dgpu"]
+    amd_igpus = [c for c in cards if c.get("kind") == "amd_igpu"]
+    intel_cards = [c for c in cards if c.get("vendor") == "0x8086" or c.get("kind") == "intel"]
 
-    if nvidia_smi_path and (has_active_nv or not cards):
-        pmon_out = sysmon.run_bounded([nvidia_smi_path, "pmon", "-c", "1", "-s", "um"])
-        apps_out = sysmon.run_bounded([
-            nvidia_smi_path,
-            "--query-compute-apps=pid,process_name,used_memory",
-            "--format=csv,noheader,nounits",
-        ])
-        rows = parse_nvidia_pmon(pmon_out, comm_lookup=_proc_comm)
-        parse_nvidia_compute_apps(apps_out, rows, comm_lookup=_proc_comm)
-        ordered = sorted(
-            rows.values(),
-            key=lambda r: (-(r["gpuPct"] or 0), -(r["gpuMemMiB"] or 0), r["pid"]),
-        )[:TOP_LIMIT]
-        return "ok", ordered
+    has_active_nv = any(hw._card_runtime_status(c) != "suspended" for c in nv_cards)
+    has_suspended_nv = bool(nv_cards) and not has_active_nv
+    nv_cache = None
+    next_drm_map = {}
 
-    for c in cards:
-        if c["vendor"] == "0x1002":
-            return "ok", _read_amd_fdinfo_procs()
+    def query_nvidia():
+        nonlocal nv_cache
+        if nv_cache is not None:
+            return nv_cache
+        if not nvidia_smi_path:
+            nv_cache = ("unavailable", [])
+        elif nv_cards and has_suspended_nv:
+            nv_cache = ("suspended", [])
+        else:
+            pmon_out = sysmon.run_bounded([nvidia_smi_path, "pmon", "-c", "1", "-s", "um"])
+            apps_out = sysmon.run_bounded([
+                nvidia_smi_path,
+                "--query-compute-apps=pid,process_name,used_memory",
+                "--format=csv,noheader,nounits",
+            ])
+            rows = parse_nvidia_pmon(pmon_out, comm_lookup=_proc_comm)
+            parse_nvidia_compute_apps(apps_out, rows, comm_lookup=_proc_comm)
+            ordered = sorted(
+                rows.values(),
+                key=lambda r: (-(r["gpuPct"] or 0), -(r["gpuMemMiB"] or 0), r["pid"]),
+            )[:TOP_LIMIT]
+            nv_cache = ("ok", ordered)
+        return nv_cache
 
-    if has_suspended_nv:
-        return "suspended", []
+    def query_drm_subset(subset):
+        if not subset:
+            return "unavailable", []
+        pdevs = {c.get("pdev", "").lower() for c in subset if c.get("pdev")}
+        rows, cmap = _drm_procs_for_pdevs(
+            drm_records or [], prev_drm_map or {}, dt, target_pdevs=pdevs or None, pid_names=pid_names
+        )
+        next_drm_map.update(cmap)
+        return "ok", rows
 
-    return "unavailable", []
+    def resolve_pref(pref):
+        if pref == "nvidia":
+            return query_nvidia()
+        if pref == "amd_dgpu":
+            return query_drm_subset(amd_dgpus)
+        if pref == "amd_igpu":
+            return query_drm_subset(amd_igpus)
+        if pref == "intel":
+            return query_drm_subset(intel_cards)
+        # auto
+        if nvidia_smi_path and (has_active_nv or not cards):
+            st, rows = query_nvidia()
+            if st == "ok":
+                return st, rows
+        if amd_dgpus:
+            return query_drm_subset(amd_dgpus)
+        if amd_igpus:
+            return query_drm_subset(amd_igpus)
+        if intel_cards:
+            return query_drm_subset(intel_cards)
+        if has_suspended_nv:
+            return "suspended", []
+        return "unavailable", []
+
+    reqs = list(requested) if requested else ["auto"]
+    by_id = {}
+    for req in reqs:
+        pref = hw._normalize_gpu_pref(req)
+        key = "gpu" if pref == "auto" else f"gpu_{pref}"
+        by_id[key] = resolve_pref(pref)
+
+    primary_key = "gpu" if "gpu" in by_id else next(iter(by_id))
+    primary_state, primary_rows = by_id[primary_key]
+    return primary_state, primary_rows, by_id, next_drm_map
 
 
-def build_snapshot(prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path):
+def build_snapshot(
+    prev_procs,
+    prev_jiffies,
+    prev_time,
+    cards,
+    nvidia_smi_path,
+    gpu_backend="auto",
+    prev_drm_map=None,
+):
     now = time.monotonic()
     dt = max(0.05, now - prev_time)
     curr_jiffies = _read_total_jiffies()
@@ -303,8 +357,10 @@ def build_snapshot(prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path):
     mem_rows = []
     swap_rows = []
     disk_rows = []
+    pid_names = {}
 
     for pid, p in curr_procs.items():
+        pid_names[pid] = p["name"]
         prev = prev_procs.get(pid)
         if prev is not None and dj > 0:
             d_ticks = max(0, p["cpuTicks"] - prev["cpuTicks"])
@@ -349,10 +405,29 @@ def build_snapshot(prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path):
     swap_rows.sort(key=lambda r: (-r["swapBytes"], r["pid"]))
     disk_rows.sort(key=lambda r: (-(r["readBps"] + r["writeBps"]), r["pid"]))
 
-    gpu_state, gpu_rows = _read_gpu_procs(cards, nvidia_smi_path)
-    for gr in gpu_rows:
-        pinfo = curr_procs.get(gr["pid"])
-        gr["threads"] = pinfo["threads"] if pinfo else 1
+    raw_gpu_arg = str(gpu_backend or "auto").strip().lower()
+    if raw_gpu_arg == "none":
+        gpu_state, gpu_rows, gpu_by_id, curr_drm_map = "unavailable", [], {}, {}
+    else:
+        req_gpus = [g.strip() for g in raw_gpu_arg.split(",") if g.strip()] or ["auto"]
+        needs_drm = any(sysmon.hw_monitors._normalize_gpu_pref(g) in ("auto", "amd_dgpu", "amd_igpu", "intel") for g in req_gpus)
+        drm_records = sysmon.hw_monitors.read_drm_clients_raw() if needs_drm else []
+
+        gpu_state, gpu_rows, gpu_by_id, curr_drm_map = _read_gpu_procs(
+            cards,
+            nvidia_smi_path,
+            requested=req_gpus,
+            drm_records=drm_records,
+            prev_drm_map=prev_drm_map,
+            dt=dt,
+            pid_names=pid_names,
+        )
+    formatted_gpu_by_id = {}
+    for gid, (gst, grows) in gpu_by_id.items():
+        for gr in grows:
+            pinfo = curr_procs.get(gr["pid"])
+            gr["threads"] = pinfo["threads"] if pinfo else 1
+        formatted_gpu_by_id[gid] = {"state": gst, "rows": grows[:TOP_LIMIT]}
 
     payload = {
         "totalProcs": len(curr_procs),
@@ -363,7 +438,10 @@ def build_snapshot(prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path):
         "diskLimited": io_denied,
         "gpuState": gpu_state,
         "gpu": gpu_rows[:TOP_LIMIT],
+        "gpuById": formatted_gpu_by_id,
     }
+    if prev_drm_map is not None:
+        return payload, curr_procs, curr_jiffies, now, curr_drm_map
     return payload, curr_procs, curr_jiffies, now
 
 
@@ -371,18 +449,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--watch", type=float, default=1.5)
+    parser.add_argument("--gpu", default="auto")
     args = parser.parse_args()
 
     cards = sysmon.discover_drm_cards()
     nvidia_smi_path = shutil.which("nvidia-smi")
 
+    raw_gpu_arg = str(args.gpu or "auto").strip().lower()
+    req_gpus = [] if raw_gpu_arg == "none" else ([g.strip() for g in raw_gpu_arg.split(",") if g.strip()] or ["auto"])
+    needs_drm = any(sysmon.hw_monitors._normalize_gpu_pref(g) in ("auto", "amd_dgpu", "amd_igpu", "intel") for g in req_gpus)
+
     prev_jiffies = _read_total_jiffies()
     prev_procs, _ = _scan_proc_snapshot()
+    prev_drm_map = {}
+    if needs_drm:
+        for r in sysmon.hw_monitors.read_drm_clients_raw():
+            prev_drm_map[(r["pid"], r["pdev"], r["client_id"])] = r["engine_ns"]
     prev_time = time.monotonic()
     time.sleep(0.25)
 
-    payload, prev_procs, prev_jiffies, prev_time = build_snapshot(
-        prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path
+    payload, prev_procs, prev_jiffies, prev_time, prev_drm_map = build_snapshot(
+        prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path, gpu_backend=args.gpu, prev_drm_map=prev_drm_map
     )
     sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
     sys.stdout.flush()
@@ -393,8 +480,8 @@ def main():
     interval = max(0.5, min(15.0, args.watch))
     while True:
         time.sleep(interval)
-        payload, prev_procs, prev_jiffies, prev_time = build_snapshot(
-            prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path
+        payload, prev_procs, prev_jiffies, prev_time, prev_drm_map = build_snapshot(
+            prev_procs, prev_jiffies, prev_time, cards, nvidia_smi_path, gpu_backend=args.gpu, prev_drm_map=prev_drm_map
         )
         sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
         sys.stdout.flush()

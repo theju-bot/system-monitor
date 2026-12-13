@@ -17,13 +17,17 @@ Compact bar widget and interactive process-monitor popup for the Omarchy shell. 
   - **GPU**: Active GPU processes via `nvidia-smi` (without waking runtime-suspended NVIDIA dGPUs in `D3cold`) or AMD `drm-memory-vram` fdinfo (`PID`, `%`, `VRAM`).
   - **Swap**: Processes using swap (`PID`, `%`, `SIZE`).
   - **Disk**: Active process read/write throughput via `/proc/<pid>/io` (`PID`, `READ`, `WRITE`).
+- **Settings & Hardware Diagnostics** (gear button in top-right corner):
+  - **Independent Bar & Tab Controls**: Independently toggle **Show in Bar** and **Show in Tabs** for every monitor (`RAM`, `CPU`, `Auto GPU`, `NVIDIA GPU`, `AMD Dedicated GPU`, `AMD Integrated GPU`, `Intel GPU`, `Swap`, `Disk`, `Battery`, `Thermal`, `Fans`) and reorder items (`↑` / `↓`). Settings and last test results save to `~/.local/state/omarchy/theju-bot.sysmon-settings.json` only when changed.
+  - **Simultaneous Multi-GPU & Sensor Support**: Enable any combination of `Auto GPU`, NVIDIA (`nvidia-smi`), AMD dGPU/iGPU (`amdgpu` sysfs + `fdinfo`), and Intel (`i915`/`xe`) backends concurrently alongside battery, hwmon thermal sensors, and fan speeds.
+  - **Manual Test & Re-scan**: **Test** buttons and **Re-scan** run hardware/utility verification only when explicitly triggered by the user, caching the last result until the next manual check.
 - **Native Theme & i18n**:
   - Uses Omarchy `Style`, `Color`, `BorderSurface`, `PopupCard`, and `Translations` (`i18n/en.json`).
 
 ## Requirements
 
 - `python3` (standard library only)
-- Optional: `nvidia-smi` for NVIDIA GPU utilization/VRAM and `btop` for the quick-launch action
+- Optional: `nvidia-smi` for NVIDIA GPU metrics, `intel_gpu_top` (`intel-gpu-tools`) for enhanced Intel GPU monitoring, and `btop` for the quick-launch action
 
 ## Installation
 

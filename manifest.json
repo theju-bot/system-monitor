@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "theju-bot.sysmon",
   "name": "System Monitor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Thesigan Yogarasa",
   "license": "MIT",
-  "description": "Compact bar widget displaying RAM, CPU, GPU, and Swap circular progress rings with a tabbed process monitor for memory, CPU, GPU, swap, and disk usage.",
+  "description": "Compact bar widget with threshold-colored circular progress rings, independent bar/tab settings, multi-GPU (NVIDIA, AMD, Intel) and sensor telemetry, plus a tabbed process monitor.",
   "keywords": [
     "omarchy",
     "omarchy-plugin",
@@ -53,7 +53,14 @@
       "usage",
       "hardware",
       "performance",
-      "btop"
+      "btop",
+      "nvidia",
+      "amd",
+      "intel",
+      "battery",
+      "thermal",
+      "temperature",
+      "fan"
     ],
     "allowMultiple": false,
     "defaultSection": "left"
