@@ -133,9 +133,12 @@ Item {
 
         Column {
           Layout.fillWidth: true
+          Layout.minimumWidth: 0
           spacing: Style.space(1)
 
           Text {
+            width: parent.width
+            elide: Text.ElideRight
             textFormat: Text.PlainText
             text: strings.t("settings.monitorsTitle")
             color: root.textColor
@@ -145,6 +148,8 @@ Item {
           }
 
           Text {
+            width: parent.width
+            elide: Text.ElideRight
             textFormat: Text.PlainText
             text: strings.t("settings.monitorsHint")
             color: root.dimColor

@@ -1,28 +1,48 @@
 # System Monitor for Omarchy
 
-Compact bar widget and interactive process-monitor popup for the Omarchy shell. Displays **RAM**, **CPU**, **GPU**, and **Swap** usage as circular progress rings in the bar, with a themed tabbed process breakdown on click.
+Compact bar widget and interactive resource-monitor popup for the Omarchy shell. Displays live circular progress rings in the status bar with threshold coloring, independent bar and tab visibility controls, simultaneous multi-GPU telemetry, and manual hardware diagnostics.
 
 ![Bar Widget Preview](preview.png)
+
+## Screenshots
+
+### Process & GPU Tabs
+
+| RAM | CPU | GPU |
+| :---: | :---: | :---: |
+| ![RAM Tab](assets/tab-ram.png) | ![CPU Tab](assets/tab-cpu.png) | ![GPU Tab](assets/tab-gpu.png) |
+
+| Swap | Disk |
+| :---: | :---: |
+| ![Swap Tab](assets/tab-swap.png) | ![Disk Tab](assets/tab-disk.png) |
+
+### Sensor Tabs & Settings
+
+| Thermal Sensors | Cooling Fans | Settings & Diagnostics |
+| :---: | :---: | :---: |
+| ![Thermal Tab](assets/tab-temp.png) | ![Fans Tab](assets/tab-fan.png) | ![Settings Panel](assets/settings.png) |
 
 ## Features
 
 - **Status Bar Ring Gauges**:
-  - Displays **RAM**, **CPU**, **GPU**, and **Swap** percentages in order with circular `QtQuick.Shapes` progress rings, uniform outline vector icons, and fixed-width tabular numbers so indicators never shift when digits change.
-  - Per-metric hover tooltips with GiB used/total, CPU frequency & temperature, GPU VRAM & temperature (or `Suspended`), and Swap totals.
-  - **Left-click** toggles the System Monitor popup; **middle-click** launches `btop`.
-- **Tabbed Process Monitor Popup**:
-  - Tabs match the bar order (`RAM`, `CPU`, `GPU`, `Swap`, `Disk`) and poll live process data only while the popup is open.
+  - Circular `QtQuick.Shapes` progress rings with uniform outline vector icons and fixed-width tabular figures (`tnum`) so neighboring indicators stay stationary as values change.
+  - **Threshold Ring Colors**: Uses bar foreground up to `75%`, softened theme yellow above `75%`, and softened theme red above `89%`.
+  - **Unavailable State Distinction**: Suspended (`D3cold`), disabled, or unsupported metrics render `--` dimmed with no fill arc rather than `0%`.
+  - **Hover Tooltips & Quick Actions**: Shows detailed GiB used/total, CPU frequency & temperature, GPU VRAM & temperature, disk capacity, battery draw, thermals, and fan RPM. **Left-click** toggles the popup; **middle-click** launches `btop`.
+- **Tabbed Process & Sensor Monitor**:
   - **RAM**: Top memory-consuming processes (`PID`, `%`, `SIZE`).
   - **CPU**: Top CPU-consuming processes (`PID`, `%`, `THREADS`).
-  - **GPU**: Active GPU processes via `nvidia-smi` (without waking runtime-suspended NVIDIA dGPUs in `D3cold`) or AMD `drm-memory-vram` fdinfo (`PID`, `%`, `VRAM`).
+  - **GPU** (`Auto GPU`, `NVIDIA`, `AMD dGPU`, `AMD iGPU`, `Intel`): Live utilization via `nvidia-smi` (without waking `D3cold` NVIDIA dGPUs), `amdgpu` sysfs + DRM `fdinfo` deltas, and `i915`/`xe` sysfs (`PID`, `GPU %`, `VRAM`).
   - **Swap**: Processes using swap (`PID`, `%`, `SIZE`).
-  - **Disk**: Active process read/write throughput via `/proc/<pid>/io` (`PID`, `READ`, `WRITE`).
+  - **Disk**: Active process read/write throughput via `/proc/<pid>/io` (`PID`, `READ`, `WRITE`) and root filesystem usage.
+  - **Battery / Thermal / Fans**: Optional sensor tabs displaying battery charge & power draw, per-sensor `hwmon` temperatures, and cooling fan speeds (`RPM`).
 - **Settings & Hardware Diagnostics** (gear button in top-right corner):
-  - **Independent Bar & Tab Controls**: Independently toggle **Show in Bar** and **Show in Tabs** for every monitor (`RAM`, `CPU`, `Auto GPU`, `NVIDIA GPU`, `AMD Dedicated GPU`, `AMD Integrated GPU`, `Intel GPU`, `Swap`, `Disk`, `Battery`, `Thermal`, `Fans`) and reorder items (`↑` / `↓`). Settings and last test results save to `~/.local/state/omarchy/theju-bot.sysmon-settings.json` only when changed.
-  - **Simultaneous Multi-GPU & Sensor Support**: Enable any combination of `Auto GPU`, NVIDIA (`nvidia-smi`), AMD dGPU/iGPU (`amdgpu` sysfs + `fdinfo`), and Intel (`i915`/`xe`) backends concurrently alongside battery, hwmon thermal sensors, and fan speeds.
-  - **Manual Test & Re-scan**: **Test** buttons and **Re-scan** run hardware/utility verification only when explicitly triggered by the user, caching the last result until the next manual check.
+  - **Independent Bar & Tab Controls**: Toggle **Bar** and **Tab** visibility independently for every item (`RAM`, `CPU`, `Auto GPU`, `NVIDIA GPU`, `AMD Dedicated GPU`, `AMD Integrated GPU`, `Intel GPU`, `Swap`, `Disk`, `Battery`, `Thermal`, `Fans`) and reorder items (`↑` / `↓`).
+  - **Simultaneous Multi-GPU Monitoring**: Enable multiple GPU backends and system monitors side by side without mutual-exclusion limits.
+  - **Manual Test & Re-scan**: Clicking **Test** or **Re-scan** runs explicit hardware and utility checks (`nvidia-smi`, `amdgpu` sysfs, `i915`/`xe`, `statvfs`, `power_supply`, `hwmon`) and caches the latest result without background polling overhead.
+  - **State Persistence**: Preferences and cached test outputs save cleanly to `~/.local/state/omarchy/theju-bot.sysmon-settings.json` only when changed.
 - **Native Theme & i18n**:
-  - Uses Omarchy `Style`, `Color`, `BorderSurface`, `PopupCard`, and `Translations` (`i18n/en.json`).
+  - Built on Omarchy `Style`, `Color`, `BorderSurface`, `PopupCard`, and `Translations` (`i18n/en.json`).
 
 ## Requirements
 
@@ -63,6 +83,7 @@ omarchy plugin remove theju-bot.sysmon
 
 ```bash
 omarchy plugin validate .
+qmllint -I "$OMARCHY_PATH/shell" *.qml
 python3 tests/test_sysmon.py
 ```
 

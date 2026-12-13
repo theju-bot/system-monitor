@@ -66,7 +66,7 @@
   "tooltip.hint": "Click for process monitor · Middle-click for btop",
   "settings.subtitle": "Configure bar items, popup tabs, and manual tests",
   "settings.monitorsTitle": "Monitors & Display",
-  "settings.monitorsHint": "Independently toggle Bar and Tab visibility, reorder, or run manual tests",
+  "settings.monitorsHint": "Toggle Bar and Tab display, reorder, or test",
   "settings.barShort": "Bar",
   "settings.tabsShort": "Tab",
   "settings.reset": "Reset",
