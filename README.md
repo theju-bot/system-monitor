@@ -2,9 +2,13 @@
 
 Compact bar widget and interactive resource-monitor popup for the Omarchy shell. Displays live circular progress rings in the status bar with threshold coloring, independent bar and tab visibility controls, simultaneous multi-GPU telemetry, and manual hardware diagnostics.
 
-![Bar Widget Preview](preview.png)
+![System Monitor Preview](preview.jpg)
 
 ## Screenshots
+
+### Status Bar
+
+![Status Bar Preview](assets/bar-preview.png)
 
 ### Process & GPU Tabs
 
@@ -39,7 +43,7 @@ Compact bar widget and interactive resource-monitor popup for the Omarchy shell.
 - **Settings & Hardware Diagnostics** (gear button in top-right corner):
   - **Independent Bar & Tab Controls**: Toggle **Bar** and **Tab** visibility independently for every item (`RAM`, `CPU`, `Auto GPU`, `NVIDIA GPU`, `AMD Dedicated GPU`, `AMD Integrated GPU`, `Intel GPU`, `Swap`, `Disk`, `Battery`, `Thermal`, `Fans`) and reorder items (`↑` / `↓`).
   - **Simultaneous Multi-GPU Monitoring**: Enable multiple GPU backends and system monitors side by side without mutual-exclusion limits.
-  - **Manual Test & Re-scan**: Clicking **Test** or **Re-scan** runs explicit hardware and utility checks (`nvidia-smi`, `amdgpu` sysfs, `i915`/`xe`, `statvfs`, `power_supply`, `hwmon`) and caches the latest result without background polling overhead.
+  - **Manual Test & Re-scan**: Clicking **Test** or **Re-scan** runs explicit hardware and utility checks (`nvidia-smi`, `amdgpu` sysfs, `i915`/`xe`, `statvfs`, `power_supply`, `hwmon`); status badges stay cached while inline test messages automatically clear after 8 seconds.
   - **State Persistence**: Preferences and cached test outputs save cleanly to `~/.local/state/omarchy/theju-bot.sysmon-settings.json` only when changed.
 - **Native Theme & i18n**:
   - Built on Omarchy `Style`, `Color`, `BorderSurface`, `PopupCard`, and `Translations` (`i18n/en.json`).

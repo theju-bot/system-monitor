@@ -259,8 +259,7 @@ BarWidget {
     return {
       "version": 2,
       "items": items,
-      "capabilityStatus": _cleanPlainMap(rawObj ? rawObj.capabilityStatus : null),
-      "testResults": _cleanPlainMap(rawObj ? rawObj.testResults : null)
+      "capabilityStatus": _cleanPlainMap(rawObj ? rawObj.capabilityStatus : null)
     }
   }
 
@@ -270,7 +269,6 @@ BarWidget {
     var prevExtras = root.activeExtrasCsv
     root.barItemsConfig = norm.items
     root.capabilityStatus = norm.capabilityStatus
-    root.testResults = norm.testResults
     if (prevGpuCsv !== root.activeGpuCsv || prevExtras !== root.activeExtrasCsv) {
       syncWorkerArgs()
     }
@@ -299,8 +297,7 @@ BarWidget {
     var norm = normalizeSettings({
       "version": 2,
       "items": nextObj && nextObj.items !== undefined ? nextObj.items : root.barItemsConfig,
-      "capabilityStatus": nextObj && nextObj.capabilityStatus !== undefined ? nextObj.capabilityStatus : root.capabilityStatus,
-      "testResults": nextObj && nextObj.testResults !== undefined ? nextObj.testResults : root.testResults
+      "capabilityStatus": nextObj && nextObj.capabilityStatus !== undefined ? nextObj.capabilityStatus : root.capabilityStatus
     })
     broadcastSettings(norm)
     Quickshell.execDetached(["mkdir", "-p", root.settingsDirPath])
@@ -357,21 +354,54 @@ BarWidget {
     persistSettings({ "items": defaultBarItems() })
   }
 
+  function broadcastTestResults(map) {
+    var items = root.bar && typeof root.bar.moduleWidgets === "function"
+      ? root.bar.moduleWidgets(root.moduleName) : [root]
+    if (!items || items.length === 0) items = [root]
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && "testResults" in items[i]) {
+        items[i].testResults = map
+      }
+    }
+  }
+
+  function pruneExpiredTests() {
+    var now = Date.now()
+    var next = ({})
+    var changed = false
+    for (var k in root.testResults) {
+      var entry = root.testResults[k]
+      if (entry && Number(entry.expiresAt) > now) {
+        next[k] = entry
+      } else {
+        changed = true
+      }
+    }
+    if (changed) broadcastTestResults(next)
+  }
+
   function recordTestResult(parsed) {
     if (!parsed || !parsed.id) return
     var tid = String(parsed.id)
+    var now = Date.now()
     var nextRes = ({})
-    for (var k in root.testResults) nextRes[k] = root.testResults[k]
+    for (var k in root.testResults) {
+      if (root.testResults[k] && Number(root.testResults[k].expiresAt) > now) {
+        nextRes[k] = root.testResults[k]
+      }
+    }
     nextRes[tid] = {
       "id": tid,
       "ok": Boolean(parsed.ok),
       "status": String(parsed.status || ""),
-      "message": root.sanitizePlain(parsed.message)
+      "message": root.sanitizePlain(parsed.message),
+      "expiresAt": now + 8000
     }
+    broadcastTestResults(nextRes)
     var nextCap = ({})
     for (var ck in root.capabilityStatus) nextCap[ck] = root.capabilityStatus[ck]
     if (parsed.status) nextCap[tid] = String(parsed.status)
-    persistSettings({ "capabilityStatus": nextCap, "testResults": nextRes })
+    persistSettings({ "capabilityStatus": nextCap })
   }
 
   function syncWorkerArgs() {
@@ -485,9 +515,9 @@ BarWidget {
       root.applySettingsObject({
         "version": 2,
         "items": items[0].barItemsConfig,
-        "capabilityStatus": items[0].capabilityStatus,
-        "testResults": items[0].testResults
+        "capabilityStatus": items[0].capabilityStatus
       })
+      root.testResults = items[0].testResults || ({})
     }
   }
 
@@ -748,6 +778,14 @@ BarWidget {
     onRunningChanged: {
       if (!running) root.probeRunning = false
     }
+  }
+
+  Timer {
+    id: testExpireTimer
+    interval: 1000
+    repeat: true
+    running: root.isPrimary && Object.keys(root.testResults || ({})).length > 0
+    onTriggered: root.pruneExpiredTests()
   }
 
   IpcHandler {
