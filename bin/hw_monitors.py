@@ -193,11 +193,29 @@ def _card_runtime_status(card_info):
     return str(card_info.get("runtime_status") or "").strip().lower()
 
 
+def _is_amd_apu(dev_dir):
+    apu_path = os.path.join(dev_dir, "apu")
+    if os.path.exists(apu_path):
+        return (read_text(apu_path) or "").strip() != "0"
+
+    # Newer amdgpu kernels (e.g. 7.x) omit `apu`; fall back to APU-specific sysfs signals.
+    for lpath in glob.glob(os.path.join(dev_dir, "hwmon", "hwmon*", "in*_label")):
+        if (read_text(lpath) or "").strip().lower() == "vddnb":
+            return True
+
+    pcie_dpm = os.path.join(dev_dir, "pp_dpm_pcie")
+    if os.path.exists(pcie_dpm) and not os.path.exists(os.path.join(dev_dir, "pcie_bw")):
+        if (read_text(pcie_dpm) or "").strip() == "":
+            return True
+
+    return False
+
+
 def classify_drm_card(card_path, dev_dir):
     vendor = (read_text(os.path.join(dev_dir, "vendor")) or "").strip().lower()
     status = (read_text(os.path.join(dev_dir, "power", "runtime_status")) or "").strip().lower()
     boot_vga = read_int(os.path.join(dev_dir, "boot_vga")) == 1
-    is_apu = os.path.exists(os.path.join(dev_dir, "apu"))
+    is_apu = vendor == "0x1002" and _is_amd_apu(dev_dir)
     has_lmem = (
         os.path.exists(os.path.join(dev_dir, "mem_info_local_memory_total"))
         or os.path.exists(os.path.join(dev_dir, "lmem_size"))

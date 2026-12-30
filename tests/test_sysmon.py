@@ -112,16 +112,30 @@ class SysmonTests(unittest.TestCase):
             self.assertEqual(igpu_res["gpuVramTotalMiB"], 512)
             self.assertEqual(igpu_res["gpuTempC"], 62)
 
-            # Mock AMD dGPU (no apu file)
+            # Mock AMD dGPU (no apu file, populated pp_dpm_pcie)
             amd_dgpu_dev = os.path.join(tmp, "card3", "device")
             os.makedirs(amd_dgpu_dev, exist_ok=True)
-            for fname, val in [("vendor", "0x1002\n"), ("gpu_busy_percent", "75\n")]:
+            for fname, val in [
+                ("vendor", "0x1002\n"),
+                ("gpu_busy_percent", "75\n"),
+                ("pp_dpm_pcie", "0: 2.5GT/s, x1\n1: 16.0GT/s, x16 *\n"),
+            ]:
                 with open(os.path.join(amd_dgpu_dev, fname), "w") as f:
                     f.write(val)
             dgpu_card = hw.classify_drm_card(os.path.join(tmp, "card3"), amd_dgpu_dev)
             self.assertEqual(dgpu_card["kind"], "amd_dgpu")
             dgpu_res = hw.read_amd_card(dgpu_card)
             self.assertEqual(dgpu_res["gpuPct"], 75)
+
+            # Mock AMD iGPU without `apu` sysfs (Linux 7.x kernel fallback via vddnb / empty pp_dpm_pcie)
+            amd_igpu7_dev = os.path.join(tmp, "card5", "device")
+            os.makedirs(os.path.join(amd_igpu7_dev, "hwmon", "hwmon2"), exist_ok=True)
+            for fname, val in [("vendor", "0x1002\n"), ("gpu_busy_percent", "18\n"), ("pp_dpm_pcie", " \n")]:
+                with open(os.path.join(amd_igpu7_dev, fname), "w") as f:
+                    f.write(val)
+            with open(os.path.join(amd_igpu7_dev, "hwmon", "hwmon2", "in1_label"), "w") as f:
+                f.write("vddnb\n")
+            self.assertEqual(hw.classify_drm_card(os.path.join(tmp, "card5"), amd_igpu7_dev)["kind"], "amd_igpu")
 
             # Mock Intel GPU (i915 freq sysfs)
             intel_dev = os.path.join(tmp, "card4", "device")
